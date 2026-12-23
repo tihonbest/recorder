@@ -61,14 +61,14 @@ struct WorkspaceView: View {
     @State private var favoritesOnly = false
     @State private var review = false
     @State private var browser = false
-    @State private var assistantSource: LibraryItem?
-    @State private var cardSource: LibraryItem?
+    @State private var assistantSource: RecorderCore.LibraryItem?
+    @State private var cardSource: RecorderCore.LibraryItem?
     @AppStorage("liveSpeech") private var liveSpeech = false
     @AppStorage("accent") private var accent = "Индиго"
     @State private var settings = false
     @State private var transferBusy = false
-    @State private var deleting: LibraryItem?
-    @State private var renaming: LibraryItem?
+    @State private var deleting: RecorderCore.LibraryItem?
+    @State private var renaming: RecorderCore.LibraryItem?
     @State private var name = ""
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage("speechLocale") private var speechLocale = "ru-RU"
@@ -253,7 +253,7 @@ struct WorkspaceView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    private var filtered: [LibraryItem] {
+    private var filtered: [RecorderCore.LibraryItem] {
         store.materials
             .filter { (section ?? .recordings).includes($0.kind) }
             .filter { !favoritesOnly || $0.favorite == true }
@@ -328,7 +328,7 @@ struct WorkspaceView: View {
         catch { store.report(error) }
     }
 
-    private func choose(_ item: LibraryItem, section: Section) {
+    private func choose(_ item: RecorderCore.LibraryItem, section: Section) {
         favoritesOnly = false
         self.section = section
         query = ""
@@ -336,9 +336,9 @@ struct WorkspaceView: View {
         compact = .detail
     }
 
-    private func beginRename(_ item: LibraryItem) { name = item.title; renaming = item }
+    private func beginRename(_ item: RecorderCore.LibraryItem) { name = item.title; renaming = item }
 
-    private func delete(_ item: LibraryItem) {
+    private func delete(_ item: RecorderCore.LibraryItem) {
         guard item.recordingStatus != .capturing, audio.captureID != item.id, transcription.activeID != item.id else { return }
         if audio.playingID == item.id { audio.stopPlayback() }
         do {
@@ -350,7 +350,7 @@ struct WorkspaceView: View {
 }
 
 struct MaterialRow: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)

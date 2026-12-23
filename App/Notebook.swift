@@ -5,7 +5,7 @@ import Vision
 import UniformTypeIdentifiers
 
 struct DrawingEditor: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     @ObservedObject var store: WorkspaceStore
     @State private var selected: UUID?
     @State private var document: OutputDocument?
@@ -92,7 +92,7 @@ struct DrawingEditor: View {
                 $0.ocr?[id] = nil
             }
             selected = next
-            try store.repository.removeAsset(for: LibraryItem(id: id, kind: .canvas, title: ""))
+            try store.repository.removeAsset(for: RecorderCore.LibraryItem(id: id, kind: .canvas, title: ""))
         } catch { store.report(error) }
     }
 
@@ -163,7 +163,7 @@ private struct DrawingPage: View {
                 PencilCanvas(initial: initial, paper: paper, smoothing: smoothing, finger: finger) { data in
                     guard let book = store.item(owner), owner == id || book.pageIDs?.contains(id) == true else { return true }
                     do {
-                        try store.repository.writeDrawing(data, for: LibraryItem(id: id, kind: .canvas, title: ""))
+                        try store.repository.writeDrawing(data, for: RecorderCore.LibraryItem(id: id, kind: .canvas, title: ""))
                         if book.ocr?[id] != nil { try store.update(owner) { $0.ocr?[id] = nil } }
                         return true
                     } catch { store.report(error); return false }

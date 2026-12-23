@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct FavoriteButton: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     let store: WorkspaceStore
     var body: some View {
         Button(item.favorite == true ? "Из избранного" : "В избранное",
@@ -46,7 +46,7 @@ struct OutputDocument: FileDocument {
 }
 
 struct TranscriptView: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     @ObservedObject var audio: AudioController
     @State private var document: OutputDocument?
     @State private var exporting = false
@@ -91,7 +91,7 @@ struct TranscriptView: View {
 }
 
 struct CardEditor: View {
-    let source: LibraryItem
+    let source: RecorderCore.LibraryItem
     @ObservedObject var store: WorkspaceStore
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -145,7 +145,7 @@ struct ReviewSession: View {
     @State private var seen = Set<UUID>()
     @State private var correct = 0
     @State private var errorText: String?
-    private var deck: [(LibraryItem, ReviewCard)] {
+    private var deck: [(RecorderCore.LibraryItem, ReviewCard)] {
         store.materials.flatMap { source in
             (source.cards ?? []).map { (source, $0) }
         }.filter { !seen.contains($0.1.id) && (exam || $0.1.due <= Date()) }
@@ -182,7 +182,7 @@ struct ReviewSession: View {
             .toolbar { Button("Готово") { dismiss() } }
         }
     }
-    private func grade(_ card: ReviewCard, _ source: LibraryItem, _ success: Bool) {
+    private func grade(_ card: ReviewCard, _ source: RecorderCore.LibraryItem, _ success: Bool) {
         do {
             if !exam {
                 try store.update(source.id) { item in
@@ -201,9 +201,9 @@ struct ReviewSession: View {
 struct TodayView: View {
     @ObservedObject var store: WorkspaceStore
     @Binding var review: Bool
-    let open: (LibraryItem) -> Void
+    let open: (RecorderCore.LibraryItem) -> Void
     private var due: Int { store.materials.flatMap { $0.cards ?? [] }.filter { $0.due <= Date() }.count }
-    private var recent: [LibraryItem] { Array(store.materials.sorted { $0.updatedAt > $1.updatedAt }.prefix(5)) }
+    private var recent: [RecorderCore.LibraryItem] { Array(store.materials.sorted { $0.updatedAt > $1.updatedAt }.prefix(5)) }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {

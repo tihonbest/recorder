@@ -52,7 +52,7 @@ final class TranscriptionController: ObservableObject {
         next()
     }
 
-    func start(item: LibraryItem, locale: String) async {
+    func start(item: RecorderCore.LibraryItem, locale: String) async {
         guard activeID == nil, item.kind == .recording, item.recordingStatus != .capturing,
               let url = store.url(for: item), store.hasAsset(item) else { return }
         do {

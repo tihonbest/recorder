@@ -3,7 +3,7 @@ import RecorderCore
 import SwiftUI
 
 struct BookReader: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     let url: URL
     @ObservedObject var store: WorkspaceStore
     @State private var pdf = PDFView()

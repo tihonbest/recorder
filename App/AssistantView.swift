@@ -19,7 +19,7 @@ final class AssistantSession: ObservableObject {
         partial = ""
     }
 
-    func send(_ question: String, source: String, item: LibraryItem, store: WorkspaceStore) {
+    func send(_ question: String, source: String, item: RecorderCore.LibraryItem, store: WorkspaceStore) {
         guard !running else { return }
         let model = ModelFile.qwen
         guard model.bytes > 0 else { errorText = "Выбери файл Qwen GGUF в настройках."; return }
@@ -64,7 +64,7 @@ final class AssistantSession: ObservableObject {
 }
 
 struct AssistantView: View {
-    let source: LibraryItem
+    let source: RecorderCore.LibraryItem
     @ObservedObject var store: WorkspaceStore
     @StateObject private var session = AssistantSession()
     @Environment(\.dismiss) private var dismiss
@@ -72,7 +72,7 @@ struct AssistantView: View {
     @State private var include = true
     @State private var excerpt = ""
     @State private var editing = false
-    private var item: LibraryItem { store.item(source.id) ?? source }
+    private var item: RecorderCore.LibraryItem { store.item(source.id) ?? source }
     var body: some View {
         NavigationStack {
             VStack {

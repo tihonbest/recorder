@@ -7,7 +7,7 @@ import SwiftUI
 
 @MainActor
 final class WorkspaceStore: ObservableObject {
-    @Published private(set) var materials: [LibraryItem] = []
+    @Published private(set) var materials: [RecorderCore.LibraryItem] = []
     @Published private(set) var startupError: String?
     @Published var alert: String?
     let repository: LibraryRepository
@@ -43,31 +43,31 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    func item(_ id: UUID) -> LibraryItem? { materials.first { $0.id == id } }
+    func item(_ id: UUID) -> RecorderCore.LibraryItem? { materials.first { $0.id == id } }
 
-    func url(for item: LibraryItem) -> URL? { try? repository.assetURL(for: item) }
+    func url(for item: RecorderCore.LibraryItem) -> URL? { try? repository.assetURL(for: item) }
 
-    func hasAsset(_ item: LibraryItem) -> Bool { repository.assetExists(for: item) }
+    func hasAsset(_ item: RecorderCore.LibraryItem) -> Bool { repository.assetExists(for: item) }
 
-    private func commit(_ next: [LibraryItem]) throws {
+    private func commit(_ next: [RecorderCore.LibraryItem]) throws {
         guard loaded else { throw StoreError.unavailable }
         // Publish only after the disk transaction succeeds.
         try repository.save(Catalog(materials: next))
         materials = next
     }
 
-    func create(kind: MaterialKind, title: String, text: String = "") throws -> LibraryItem {
-        var item = LibraryItem(kind: kind, title: title)
+    func create(kind: MaterialKind, title: String, text: String = "") throws -> RecorderCore.LibraryItem {
+        var item = RecorderCore.LibraryItem(kind: kind, title: title)
         item.text = text
         try commit([item] + materials)
         return item
     }
 
-    func importRecording(_ source: URL) async throws -> LibraryItem {
+    func importRecording(_ source: URL) async throws -> RecorderCore.LibraryItem {
         guard loaded else { throw StoreError.unavailable }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
-        var item = LibraryItem(kind: .recording, title: source.deletingPathExtension().lastPathComponent)
+        var item = RecorderCore.LibraryItem(kind: .recording, title: source.deletingPathExtension().lastPathComponent)
         let url = try repository.assetURL(for: item)
         item.duration = try await Task.detached(priority: .userInitiated) {
             try AudioAssembler.merge([source], into: url)
@@ -78,7 +78,7 @@ final class WorkspaceStore: ObservableObject {
         return item
     }
 
-    func importPDF(_ source: URL) throws -> LibraryItem {
+    func importPDF(_ source: URL) throws -> RecorderCore.LibraryItem {
         guard loaded else { throw StoreError.unavailable }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
@@ -86,7 +86,7 @@ final class WorkspaceStore: ObservableObject {
             throw StoreError.invalidPDF
         }
         let name = source.deletingPathExtension().lastPathComponent
-        let item = LibraryItem(kind: .book, title: name.isEmpty ? "Книга" : name)
+        let item = RecorderCore.LibraryItem(kind: .book, title: name.isEmpty ? "Книга" : name)
         try repository.importAsset(from: source, for: item)
         do { try commit([item] + materials) }
         catch {
@@ -96,7 +96,7 @@ final class WorkspaceStore: ObservableObject {
         return item
     }
 
-    func update(_ id: UUID, change: (inout LibraryItem) -> Void) throws {
+    func update(_ id: UUID, change: (inout RecorderCore.LibraryItem) -> Void) throws {
         var next = materials
         guard let index = next.firstIndex(where: { $0.id == id }) else { throw StoreError.missing }
         let previous = next[index]
@@ -114,7 +114,7 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func drawing(_ id: UUID) throws -> PKDrawing {
-        let item = LibraryItem(id: id, kind: .canvas, title: "")
+        let item = RecorderCore.LibraryItem(id: id, kind: .canvas, title: "")
         guard repository.assetExists(for: item) else { return PKDrawing() }
         return try PKDrawing(data: Data(contentsOf: repository.assetURL(for: item)))
     }

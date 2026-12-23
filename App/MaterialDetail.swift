@@ -5,7 +5,7 @@ import RecorderCore
 import SwiftUI
 
 struct MaterialDetail: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     @ObservedObject var store: WorkspaceStore
     @ObservedObject var audio: AudioController
     @ObservedObject var transcription: TranscriptionController
@@ -34,7 +34,7 @@ struct MaterialDetail: View {
 }
 
 private struct RecordingDetail: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     @ObservedObject var store: WorkspaceStore
     @ObservedObject var audio: AudioController
     @ObservedObject var transcription: TranscriptionController
@@ -140,14 +140,14 @@ private struct RecordingDetail: View {
 }
 
 private struct NoteEditor: View {
-    let item: LibraryItem
+    let item: RecorderCore.LibraryItem
     @ObservedObject var store: WorkspaceStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft: String
     @State private var baseline: String
     @State private var failure: String?
 
-    init(item: LibraryItem, store: WorkspaceStore) {
+    init(item: RecorderCore.LibraryItem, store: WorkspaceStore) {
         self.item = item
         self.store = store
         _draft = State(initialValue: item.text)
