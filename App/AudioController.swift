@@ -43,7 +43,7 @@ final class AudioController: NSObject, ObservableObject {
             return nil
         }
         guard !Task.isCancelled else { captureState = .idle; return nil }
-        var pending: Material?
+        var pending: LibraryItem?
         do {
             let title = "Запись " + Date().formatted(date: .abbreviated, time: .shortened)
             let item = try store.create(kind: .recording, title: title)
@@ -116,14 +116,14 @@ final class AudioController: NSObject, ObservableObject {
         catch { store.report(error) }
     }
 
-    func retryFinalize(_ item: Material) {
+    func retryFinalize(_ item: LibraryItem) {
         guard !busy, item.recordingStatus == .capturing else { return }
         let duration = store.url(for: item).flatMap { try? AVAudioPlayer(contentsOf: $0).duration } ?? 0
         do { try store.finishRecording(item.id, duration: duration, interrupted: true) }
         catch { store.report(error) }
     }
 
-    func togglePlayback(_ item: Material) {
+    func togglePlayback(_ item: LibraryItem) {
         guard !busy else { store.report(AudioError.busy); return }
         if playingID == item.id, let player {
             if player.isPlaying { player.pause(); isPlaying = false; deactivate() }

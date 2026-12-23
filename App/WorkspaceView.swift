@@ -57,8 +57,8 @@ struct WorkspaceView: View {
     @State private var query = ""
     @State private var importing = false
     @State private var settings = false
-    @State private var deleting: Material?
-    @State private var renaming: Material?
+    @State private var deleting: LibraryItem?
+    @State private var renaming: LibraryItem?
     @State private var name = ""
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage("speechLocale") private var speechLocale = "ru-RU"
@@ -203,7 +203,7 @@ struct WorkspaceView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    private var filtered: [Material] {
+    private var filtered: [LibraryItem] {
         store.materials
             .filter { (section ?? .recordings).includes($0.kind) }
             .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query) }
@@ -262,16 +262,16 @@ struct WorkspaceView: View {
         catch { store.report(error) }
     }
 
-    private func choose(_ item: Material, section: Section) {
+    private func choose(_ item: LibraryItem, section: Section) {
         self.section = section
         query = ""
         selectedID = item.id
         compact = .detail
     }
 
-    private func beginRename(_ item: Material) { name = item.title; renaming = item }
+    private func beginRename(_ item: LibraryItem) { name = item.title; renaming = item }
 
-    private func delete(_ item: Material) {
+    private func delete(_ item: LibraryItem) {
         guard item.recordingStatus != .capturing, transcription.activeID != item.id else { return }
         if audio.playingID == item.id { audio.stopPlayback() }
         do {
@@ -283,7 +283,7 @@ struct WorkspaceView: View {
 }
 
 struct MaterialRow: View {
-    let item: Material
+    let item: LibraryItem
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)

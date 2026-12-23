@@ -17,7 +17,7 @@ public enum RecordingStatus: String, Codable, Sendable {
     case none, capturing, ready, interrupted
 }
 
-public struct Material: Identifiable, Codable, Equatable, Sendable {
+public struct LibraryItem: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let kind: MaterialKind
     public var title: String
@@ -26,6 +26,15 @@ public struct Material: Identifiable, Codable, Equatable, Sendable {
     public var updatedAt: Date
     public var duration: TimeInterval
     public var recordingStatus: RecordingStatus
+    // Optional fields keep the original catalog readable.
+    public var favorite: Bool?
+    public var reading: ReadingState?
+    public var cues: [Cue]?
+    public var cards: [ReviewCard]?
+    public var markers: [Double]?
+    public var pageIDs: [UUID]?
+    public var paper: String?
+    public var ocr: [UUID: String]?
 
     public init(id: UUID = UUID(), kind: MaterialKind, title: String, now: Date = Date()) {
         self.id = id
@@ -42,9 +51,9 @@ public struct Material: Identifiable, Codable, Equatable, Sendable {
 public struct Catalog: Codable, Equatable, Sendable {
     public static let currentVersion = 1
     public let schemaVersion: Int
-    public var materials: [Material]
+    public var materials: [LibraryItem]
 
-    public init(materials: [Material] = []) {
+    public init(materials: [LibraryItem] = []) {
         self.schemaVersion = Self.currentVersion
         self.materials = materials
     }
@@ -63,6 +72,11 @@ public struct Catalog: Codable, Equatable, Sendable {
             $0.kind == .recording ? $0.recordingStatus != .none : $0.recordingStatus == .none
         }) else {
             throw RepositoryError.invalidStatus
+        }
+        let pages = materials.flatMap { $0.pageIDs ?? [] }
+        let ids = Set(materials.map(\.id))
+        guard Set(pages).count == pages.count, ids.isDisjoint(with: pages) else {
+            throw RepositoryError.duplicateID
         }
         return self
     }
@@ -121,18 +135,18 @@ public struct LibraryRepository {
         try encoder.encode(valid).write(to: catalogURL, options: .atomic)
     }
 
-    public func assetURL(for material: Material) throws -> URL {
+    public func assetURL(for material: LibraryItem) throws -> URL {
         guard let ext = material.kind.fileExtension else { throw RepositoryError.noAsset }
         return assetsURL.appendingPathComponent(material.id.uuidString).appendingPathExtension(ext)
     }
 
-    public func assetExists(for material: Material) -> Bool {
+    public func assetExists(for material: LibraryItem) -> Bool {
         guard let url = try? assetURL(for: material) else { return false }
         return fm.fileExists(atPath: url.path)
     }
 
     /// Import a fresh asset without replacing an existing file.
-    public func importAsset(from source: URL, for material: Material) throws {
+    public func importAsset(from source: URL, for material: LibraryItem) throws {
         try prepare()
         let target = try assetURL(for: material)
         guard !fm.fileExists(atPath: target.path) else { throw RepositoryError.assetExists }
@@ -142,13 +156,20 @@ public struct LibraryRepository {
         try fm.moveItem(at: temporary, to: target)
     }
 
-    public func writeDrawing(_ data: Data, for material: Material) throws {
+    public func writeDrawing(_ data: Data, for material: LibraryItem) throws {
         guard material.kind == .canvas else { throw RepositoryError.noAsset }
         try prepare()
         try data.write(to: assetURL(for: material), options: .atomic)
     }
 
-    public func removeAsset(for material: Material) throws {
+    public func removeAsset(for material: LibraryItem) throws {
+        if material.kind == .recording { try removeSegments(material.id) }
+        if material.kind == .canvas {
+            for id in material.pageIDs ?? [] where id != material.id {
+                let page = assetsURL.appendingPathComponent(id.uuidString + ".drawing")
+                if fm.fileExists(atPath: page.path) { try fm.removeItem(at: page) }
+            }
+        }
         guard material.kind.fileExtension != nil else { return }
         let url = try assetURL(for: material)
         if fm.fileExists(atPath: url.path) { try fm.removeItem(at: url) }

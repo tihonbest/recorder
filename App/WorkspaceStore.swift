@@ -6,7 +6,7 @@ import SwiftUI
 
 @MainActor
 final class WorkspaceStore: ObservableObject {
-    @Published private(set) var materials: [Material] = []
+    @Published private(set) var materials: [LibraryItem] = []
     @Published private(set) var startupError: String?
     @Published var alert: String?
     private let repository: LibraryRepository
@@ -42,26 +42,26 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    func item(_ id: UUID) -> Material? { materials.first { $0.id == id } }
+    func item(_ id: UUID) -> LibraryItem? { materials.first { $0.id == id } }
 
-    func url(for item: Material) -> URL? { try? repository.assetURL(for: item) }
+    func url(for item: LibraryItem) -> URL? { try? repository.assetURL(for: item) }
 
-    func hasAsset(_ item: Material) -> Bool { repository.assetExists(for: item) }
+    func hasAsset(_ item: LibraryItem) -> Bool { repository.assetExists(for: item) }
 
-    private func commit(_ next: [Material]) throws {
+    private func commit(_ next: [LibraryItem]) throws {
         guard loaded else { throw StoreError.unavailable }
         // Publish only after the disk transaction succeeds.
         try repository.save(Catalog(materials: next))
         materials = next
     }
 
-    func create(kind: MaterialKind, title: String) throws -> Material {
-        let item = Material(kind: kind, title: title)
+    func create(kind: MaterialKind, title: String) throws -> LibraryItem {
+        let item = LibraryItem(kind: kind, title: title)
         try commit([item] + materials)
         return item
     }
 
-    func importPDF(_ source: URL) throws -> Material {
+    func importPDF(_ source: URL) throws -> LibraryItem {
         guard loaded else { throw StoreError.unavailable }
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }
@@ -69,7 +69,7 @@ final class WorkspaceStore: ObservableObject {
             throw StoreError.invalidPDF
         }
         let name = source.deletingPathExtension().lastPathComponent
-        let item = Material(kind: .book, title: name.isEmpty ? "Книга" : name)
+        let item = LibraryItem(kind: .book, title: name.isEmpty ? "Книга" : name)
         try repository.importAsset(from: source, for: item)
         do { try commit([item] + materials) }
         catch {
@@ -79,7 +79,7 @@ final class WorkspaceStore: ObservableObject {
         return item
     }
 
-    func update(_ id: UUID, change: (inout Material) -> Void) throws {
+    func update(_ id: UUID, change: (inout LibraryItem) -> Void) throws {
         var next = materials
         guard let index = next.firstIndex(where: { $0.id == id }) else { throw StoreError.missing }
         let previous = next[index]

@@ -12,7 +12,7 @@ final class LibraryRepositoryTests: XCTestCase {
     func testEmptyAndRoundTrip() throws {
         let repo = repository()
         XCTAssertEqual(try repo.load(), Catalog())
-        var note = Material(kind: .note, title: "Физика")
+        var note = LibraryItem(kind: .note, title: "Физика")
         note.text = "Период колебания"
         let catalog = Catalog(materials: [note])
         try repo.save(catalog)
@@ -30,7 +30,7 @@ final class LibraryRepositoryTests: XCTestCase {
 
     func testInvalidCatalogCannotReplaceGoodCatalog() throws {
         let repo = repository()
-        let note = Material(kind: .note, title: "A")
+        let note = LibraryItem(kind: .note, title: "A")
         let original = Catalog(materials: [note])
         try repo.save(original)
         XCTAssertThrowsError(try repo.save(Catalog(materials: [note, note])))
@@ -39,7 +39,7 @@ final class LibraryRepositoryTests: XCTestCase {
 
     func testUUIDBasedAssetSurvivesRename() throws {
         let repo = repository()
-        var drawing = Material(kind: .canvas, title: "A")
+        var drawing = LibraryItem(kind: .canvas, title: "A")
         let bytes = Data([1, 2, 3])
         try repo.writeDrawing(bytes, for: drawing)
         let path = try repo.assetURL(for: drawing)
@@ -53,7 +53,7 @@ final class LibraryRepositoryTests: XCTestCase {
         try repo.prepare()
         let source = repo.root.appendingPathComponent("source.pdf")
         try Data([1, 2, 3]).write(to: source)
-        let book = Material(kind: .book, title: "Book")
+        let book = LibraryItem(kind: .book, title: "Book")
         try repo.importAsset(from: source, for: book)
         try Data([4]).write(to: source)
         XCTAssertThrowsError(try repo.importAsset(from: source, for: book))
@@ -65,7 +65,7 @@ final class LibraryRepositoryTests: XCTestCase {
 
     func testRecordingLifecycleIsDurable() throws {
         let repo = repository()
-        var recording = Material(kind: .recording, title: "Class")
+        var recording = LibraryItem(kind: .recording, title: "Class")
         try repo.save(Catalog(materials: [recording]))
         XCTAssertEqual(try repo.load().materials.first?.recordingStatus, .capturing)
         recording.recordingStatus = .ready
@@ -75,14 +75,14 @@ final class LibraryRepositoryTests: XCTestCase {
     }
 
     func testInvalidDurationRejected() throws {
-        var recording = Material(kind: .recording, title: "Class")
+        var recording = LibraryItem(kind: .recording, title: "Class")
         recording.duration = -.infinity
         XCTAssertThrowsError(try Catalog(materials: [recording]).validated())
     }
 
     func testMissingCatalogDoesNotHideExistingAssets() throws {
         let repo = repository()
-        let drawing = Material(kind: .canvas, title: "Recovered")
+        let drawing = LibraryItem(kind: .canvas, title: "Recovered")
         try repo.writeDrawing(Data([7]), for: drawing)
         XCTAssertThrowsError(try repo.load())
         XCTAssertTrue(repo.assetExists(for: drawing))

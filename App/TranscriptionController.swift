@@ -14,7 +14,7 @@ final class TranscriptionController: ObservableObject {
 
     init(store: WorkspaceStore) { self.store = store }
 
-    func start(item: Material, locale: String) async {
+    func start(item: LibraryItem, locale: String) async {
         guard activeID == nil, item.kind == .recording,
               item.recordingStatus == .ready || item.recordingStatus == .interrupted,
               let url = store.url(for: item), store.hasAsset(item) else { return }
