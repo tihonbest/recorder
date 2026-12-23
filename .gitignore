@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.ipa
+*.xcarchive
+Recorder.xcodeproj/
+Payload/
+App/Info.plist
+*-build.log
