@@ -28,6 +28,7 @@ public struct LibraryItem: Identifiable, Codable, Equatable, Sendable {
     public var recordingStatus: RecordingStatus
     // Optional fields keep the original catalog readable.
     public var favorite: Bool?
+    public var conversation: [Exchange]?
     public var reading: ReadingState?
     public var cues: [Cue]?
     public var cards: [ReviewCard]?

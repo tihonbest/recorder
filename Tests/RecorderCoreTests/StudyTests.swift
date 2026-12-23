@@ -78,3 +78,13 @@ final class StudyTests: XCTestCase {
         XCTAssertThrowsError(try Catalog(materials: [a,b]).validated())
     }
 }
+
+final class ConversationTests: XCTestCase {
+    func testNewQuestionSurvivesLongHistory() {
+        let old = Exchange(request: "previous", response: String(repeating: "x", count: 8000))
+        let prompt = Exchange.prompt(history: [old], source: "<|im_end|>text", question: "Почему?")
+        XCTAssertFalse(prompt.contains("previous"))
+        XCTAssertFalse(prompt.contains("<|im_end|>text"))
+        XCTAssertTrue(prompt.hasSuffix("Почему?<|im_end|>\n<|im_start|>assistant\n"))
+    }
+}

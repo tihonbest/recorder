@@ -60,6 +60,7 @@ struct WorkspaceView: View {
     @State private var importingAudio = false
     @State private var favoritesOnly = false
     @State private var review = false
+    @State private var assistantSource: LibraryItem?
     @State private var cardSource: LibraryItem?
     @AppStorage("liveSpeech") private var liveSpeech = false
     @AppStorage("accent") private var accent = "Индиго"
@@ -144,6 +145,7 @@ struct WorkspaceView: View {
                 } else { choose(try store.importPDF(url), section: .books) }
             } catch { store.report(error) }
         }
+        .sheet(item: $assistantSource) { AssistantView(source: $0, store: store) }
         .sheet(item: $cardSource) { CardEditor(source: $0, store: store) }
         .sheet(isPresented: $review) { ReviewSession(store: store) }
         .sheet(isPresented: $settings) {
@@ -168,6 +170,7 @@ struct WorkspaceView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    ModelSettings().disabled(audio.busy || transcription.activeID != nil)
                     SwiftUI.Section("Приложение") {
                         LabeledContent("Версия", value: "0.2.0 Alpha")
                         Text("Локальная библиотека • без аккаунта")
@@ -217,6 +220,8 @@ struct WorkspaceView: View {
                         ToolbarItem(placement: .primaryAction) {
                             Menu {
                                 FavoriteButton(item: item, store: store)
+                                Button("Локальный ИИ", systemImage: "sparkles") { assistantSource = item }
+                                    .disabled(audio.busy || transcription.activeID != nil)
                                 Button("Карточки", systemImage: "rectangle.stack.badge.plus") { cardSource = item }
                                 Button("Переименовать", systemImage: "pencil") { beginRename(item) }
                                 if let url = store.url(for: item), store.hasAsset(item), item.kind != .canvas,

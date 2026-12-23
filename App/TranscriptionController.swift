@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import LocalSpeech
 import RecorderCore
 import Speech
 
@@ -14,6 +15,8 @@ final class TranscriptionController: ObservableObject {
     private var generation = UUID()
     private var requestID = UUID()
     private var timeout: Task<Void, Never>?
+    private var whisperLanguage: String?
+    private var offline: Task<String, Error>?
     private var preparing = false
     private var streaming = false
     private var sealed = false
@@ -65,12 +68,21 @@ final class TranscriptionController: ObservableObject {
     }
 
     private func authorize(_ locale: String, token: UUID) async {
+        guard token == generation else { return }
+        let choice = UserDefaults.standard.string(forKey: "speechBackend") ?? "auto"
+        let engine = SFSpeechRecognizer(locale: Locale(identifier: locale))
+        if choice == "whisper" || (choice == "auto" && (engine?.isAvailable != true || engine?.supportsOnDeviceRecognition != true)) {
+            guard ModelFile.whisper.bytes > 0 else { finish(TranscriptionError.whisperMissing); return }
+            whisperLanguage = locale.hasPrefix("ru") ? "ru" : "en"
+            next()
+            return
+        }
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
         guard generation == token else { return }
         guard status == .authorized else { finish(TranscriptionError.permission); return }
-        guard let engine = SFSpeechRecognizer(locale: Locale(identifier: locale)),
+        guard let engine,
               engine.isAvailable, engine.supportsOnDeviceRecognition else {
             finish(TranscriptionError.unavailable)
             return
@@ -80,7 +92,7 @@ final class TranscriptionController: ObservableObject {
     }
 
     private func next() {
-        guard let id = activeID, let recognizer, task == nil, !preparing else { return }
+        guard let id = activeID, recognizer != nil || whisperLanguage != nil, task == nil, !preparing else { return }
         guard !queue.isEmpty else {
             if !sealed { progress = "Ожидание звука"; return }
             guard !completed.isEmpty else { finish(TranscriptionError.empty); return }
@@ -107,6 +119,26 @@ final class TranscriptionController: ObservableObject {
                     return data
                 }.value
                 guard self.requestID == token else { return }
+                if let language = self.whisperLanguage {
+                    let job = Task.detached(priority: .utility) {
+                        try Task.checkCancellation()
+                        return try OfflineSpeech.run(buffer, model: ModelFile.whisper.url, language: language)
+                    }
+                    self.offline = job
+                    let text = try await job.value
+                    guard self.requestID == token else { return }
+                    self.offline = nil
+                    self.preparing = false
+                    self.processed += 1
+                    if !text.isEmpty {
+                        let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+                        self.completed.append(Cue(start: piece.offset, end: piece.offset + duration, text: text))
+                        if self.streaming { try self.persist(id) }
+                    }
+                    self.next()
+                    return
+                }
+                guard let recognizer = self.recognizer else { throw TranscriptionError.unavailable }
                 self.preparing = false
                 let request = SFSpeechAudioBufferRecognitionRequest()
                 request.requiresOnDeviceRecognition = true
@@ -166,6 +198,9 @@ final class TranscriptionController: ObservableObject {
         requestID = UUID()
         timeout?.cancel()
         timeout = nil
+        offline?.cancel()
+        offline = nil
+        whisperLanguage = nil
         task?.cancel()
         task = nil
         recognizer = nil
@@ -183,9 +218,10 @@ final class TranscriptionController: ObservableObject {
 }
 
 enum TranscriptionError: LocalizedError {
-    case permission, unavailable, empty, timeout
+    case permission, unavailable, empty, timeout, whisperMissing
     var errorDescription: String? {
         switch self {
+        case .whisperMissing: return "Нет локальной модели. Добавь Whisper BIN в настройках или выбери доступный язык Apple Speech."
         case .permission: return "Разреши распознавание речи в настройках устройства."
         case .unavailable: return "Для этого языка локальное распознавание недоступно. Облачная отправка отключена."
         case .empty: return "Речь не обнаружена. Предыдущий текст сохранён."
