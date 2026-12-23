@@ -17,6 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - name: Validate xtool SwiftPM manifests and generated sources
+        run: bash Tools/xtool.sh check
       - name: Parse application Swift files
         run: swiftc -frontend -parse App/*.swift Engines/Sources/*/*.swift
   build:

@@ -1,0 +1,52 @@
+name: Recorder Dev via xtool
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Tools/xtool.sh'
+      - 'Tools/xtool/**'
+      - '.github/workflows/xtool.yml'
+permissions:
+  contents: read
+concurrency:
+  group: xtool-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install verified xtool CLI
+        run: |
+          curl -fsSL --retry 3 --max-time 120 https://github.com/xtool-org/xtool/releases/download/1.26.0/xtool.app.zip -o "$RUNNER_TEMP/xtool.zip"
+          echo "19f1a14f029c3df798c9b203779c67cfb87eafe6191ad89fa8d8f2155da28329  $RUNNER_TEMP/xtool.zip" | shasum -a 256 -c -
+          ditto -x -k "$RUNNER_TEMP/xtool.zip" "$RUNNER_TEMP/tools"
+          bin=$(find "$RUNNER_TEMP/tools" -type f -path '*/Contents/Resources/bin/xtool' -print -quit)
+          test -n "$bin"
+          chmod +x "$bin"
+          "$bin" --help
+          dirname "$bin" >> "$GITHUB_PATH"
+      - name: Build unsigned Recorder Dev with xtool
+        run: |
+          bash Tools/xtool.sh build
+          ipa=$(find .build/recorder-xtool/xtool -name '*.ipa' -print -quit)
+          test -s "$ipa"
+          cp "$ipa" Recorder-Dev-unsigned.ipa
+          unzip -q Recorder-Dev-unsigned.ipa -d "$RUNNER_TEMP/check"
+          app=$(find "$RUNNER_TEMP/check/Payload" -name '*.app' -type d -print -quit)
+          plutil -lint "$app/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.tihonbest.recorder.xtool
+          for key in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+            plutil -extract "$key" raw "$app/Info.plist"
+          done
+          for framework in llama whisper; do
+            if otool -L "$app/Recorder" | grep -q "$framework.framework"; then
+              test -s "$app/Frameworks/$framework.framework/$framework"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Recorder-Dev-unsigned
+          path: Recorder-Dev-unsigned.ipa

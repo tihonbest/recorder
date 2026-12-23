@@ -1,0 +1,5 @@
+version: 1
+product: Recorder
+bundleID: com.tihonbest.recorder.xtool
+infoPath: Info.plist
+iconPath: AppIcon.png
