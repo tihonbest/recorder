@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import PDFKit
+import PencilKit
 import RecorderCore
 import SwiftUI
 
@@ -111,9 +112,10 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    func writeDrawing(_ data: Data, id: UUID) throws {
-        guard loaded, let item = item(id) else { throw StoreError.missing }
-        try repository.writeDrawing(data, for: item)
+    func drawing(_ id: UUID) throws -> PKDrawing {
+        let item = LibraryItem(id: id, kind: .canvas, title: "")
+        guard repository.assetExists(for: item) else { return PKDrawing() }
+        return try PKDrawing(data: Data(contentsOf: repository.assetURL(for: item)))
     }
 
     func remove(_ id: UUID) throws {

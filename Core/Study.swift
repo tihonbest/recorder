@@ -93,3 +93,13 @@ public extension LibraryRepository {
         }
     }
 }
+
+public extension LibraryItem {
+    func matches(_ term: String) -> Bool {
+        if term.isEmpty || title.localizedCaseInsensitiveContains(term) || text.localizedCaseInsensitiveContains(term) {
+            return true
+        }
+        if ocr?.values.contains(where: { $0.localizedCaseInsensitiveContains(term) }) == true { return true }
+        return reading?.notes.values.contains(where: { $0.localizedCaseInsensitiveContains(term) }) == true
+    }
+}

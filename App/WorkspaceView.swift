@@ -243,7 +243,7 @@ struct WorkspaceView: View {
         store.materials
             .filter { (section ?? .recordings).includes($0.kind) }
             .filter { !favoritesOnly || $0.favorite == true }
-            .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query) }
+            .filter { query.isEmpty || $0.matches(query) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 

@@ -29,6 +29,16 @@ final class StudyTests: XCTestCase {
         let text = Cue.subtitles([Cue(start: 59.9998, end: 3600.125, text: "Тест")])
         XCTAssertEqual(text, "1\n00:01:00,000 --> 01:00:00,125\nТест\n")
     }
+    func testSearchIncludesOCRAndBookNotes() {
+        var book = LibraryItem(kind: .book, title: "A")
+        book.reading = ReadingState()
+        book.reading?.notes[0] = "Маятник"
+        XCTAssertTrue(book.matches("маятник"))
+        var notebook = LibraryItem(kind: .canvas, title: "B")
+        notebook.ocr = [notebook.id: "Период"]
+        XCTAssertTrue(notebook.matches("ПЕРИОД"))
+        XCTAssertFalse(notebook.matches("ускорение"))
+    }
     func testBookmarkToggle() {
         var state = ReadingState()
         state.toggle(-1)
