@@ -9,7 +9,7 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var materials: [LibraryItem] = []
     @Published private(set) var startupError: String?
     @Published var alert: String?
-    private let repository: LibraryRepository
+    let repository: LibraryRepository
     private var loaded = false
 
     init(repository: LibraryRepository? = nil) {
@@ -58,6 +58,21 @@ final class WorkspaceStore: ObservableObject {
     func create(kind: MaterialKind, title: String) throws -> LibraryItem {
         let item = LibraryItem(kind: kind, title: title)
         try commit([item] + materials)
+        return item
+    }
+
+    func importRecording(_ source: URL) async throws -> LibraryItem {
+        guard loaded else { throw StoreError.unavailable }
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        var item = LibraryItem(kind: .recording, title: source.deletingPathExtension().lastPathComponent)
+        let url = try repository.assetURL(for: item)
+        item.duration = try await Task.detached(priority: .userInitiated) {
+            try AudioAssembler.merge([source], into: url)
+        }.value
+        item.recordingStatus = .ready
+        do { try commit([item] + materials) }
+        catch { try? repository.removeAsset(for: item); throw error }
         return item
     }
 

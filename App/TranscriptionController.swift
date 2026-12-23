@@ -1,81 +1,195 @@
+import AVFoundation
 import Combine
-import Foundation
-import Speech
 import RecorderCore
+import Speech
 
 @MainActor
 final class TranscriptionController: ObservableObject {
     @Published private(set) var activeID: UUID?
     @Published private(set) var partial = ""
+    @Published private(set) var progress = ""
+    private let store: WorkspaceStore
     private var task: SFSpeechRecognitionTask?
     private var recognizer: SFSpeechRecognizer?
     private var generation = UUID()
-    private let store: WorkspaceStore
+    private var requestID = UUID()
+    private var timeout: Task<Void, Never>?
+    private var preparing = false
+    private var streaming = false
+    private var sealed = false
+    private var completed: [Cue] = []
+    private var queue: [Piece] = []
+    private var processed = 0
+    private struct Piece {
+        let url: URL
+        let offset: Double
+        let range: AudioSlice?
+    }
 
     init(store: WorkspaceStore) { self.store = store }
 
+    func beginLive(_ id: UUID, locale: String) {
+        guard activeID == nil else { return }
+        activeID = id
+        streaming = true
+        progress = "Ожидание первого фрагмента"
+        let token = generation
+        Task { await authorize(locale, token: token) }
+    }
+
+    func appendLive(_ id: UUID, url: URL, offset: Double) {
+        guard activeID == id, streaming else { return }
+        queue.append(Piece(url: url, offset: offset, range: nil))
+        next()
+    }
+
+    func endLive(_ id: UUID) {
+        guard activeID == id, streaming else { return }
+        sealed = true
+        next()
+    }
+
     func start(item: LibraryItem, locale: String) async {
-        guard activeID == nil, item.kind == .recording,
-              item.recordingStatus == .ready || item.recordingStatus == .interrupted,
+        guard activeID == nil, item.kind == .recording, item.recordingStatus != .capturing,
               let url = store.url(for: item), store.hasAsset(item) else { return }
-        generation = UUID()
-        let current = generation
-        activeID = item.id
-        partial = ""
-        let authorization = await withCheckedContinuation { continuation in
+        do {
+            let file = try AVAudioFile(forReading: url)
+            let rate = file.processingFormat.sampleRate
+            guard rate > 0, file.length > 0 else { throw AudioError.file }
+            let slices = AudioSlice.plan(frames: file.length, limit: Int64(rate * 40))
+            queue = slices.map { Piece(url: url, offset: Double($0.offset) / rate, range: $0) }
+            activeID = item.id
+            sealed = true
+            await authorize(locale, token: generation)
+        } catch { finish(error) }
+    }
+
+    private func authorize(_ locale: String, token: UUID) async {
+        let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
-        guard current == generation else { return }
-        guard authorization == .authorized else {
-            finish(error: TranscriptionError.permission)
+        guard generation == token else { return }
+        guard status == .authorized else { finish(TranscriptionError.permission); return }
+        guard let engine = SFSpeechRecognizer(locale: Locale(identifier: locale)),
+              engine.isAvailable, engine.supportsOnDeviceRecognition else {
+            finish(TranscriptionError.unavailable)
             return
         }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
-              recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
-            finish(error: TranscriptionError.unavailable)
+        recognizer = engine
+        next()
+    }
+
+    private func next() {
+        guard let id = activeID, let recognizer, task == nil, !preparing else { return }
+        guard !queue.isEmpty else {
+            if !sealed { progress = "Ожидание звука"; return }
+            guard !completed.isEmpty else { finish(TranscriptionError.empty); return }
+            do { try persist(id); finish(nil) }
+            catch { finish(error) }
             return
         }
-        self.recognizer = recognizer
-        let request = SFSpeechURLRecognitionRequest(url: url)
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = true
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let text = result?.bestTranscription.formattedString
-            let final = result?.isFinal == true
-            Task { @MainActor in
-                guard let self, self.generation == current else { return }
-                if let text { self.partial = text }
-                if final, let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    do { try self.store.update(item.id) { $0.text = text } }
-                    catch { self.finish(error: error); return }
-                    self.finish(error: nil)
-                } else if let error { self.finish(error: error) }
-                else if final { self.finish(error: TranscriptionError.empty) }
+        let piece = queue.removeFirst()
+        let token = UUID()
+        requestID = token
+        preparing = true
+        progress = streaming ? "Фрагмент \(processed + 1)" : "Фрагмент \(processed + 1) из \(processed + queue.count + 1)"
+        Task {
+            do {
+                let buffer = try await Task.detached(priority: .utility) {
+                    let file = try AVAudioFile(forReading: piece.url)
+                    let count = piece.range?.count ?? file.length
+                    guard count > 0, count <= Int64(UInt32.max),
+                          let data = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: UInt32(count))
+                    else { throw AudioError.file }
+                    file.framePosition = piece.range?.offset ?? 0
+                    try file.read(into: data, frameCount: UInt32(count))
+                    guard data.frameLength > 0 else { throw AudioError.file }
+                    return data
+                }.value
+                guard self.requestID == token else { return }
+                self.preparing = false
+                let request = SFSpeechAudioBufferRecognitionRequest()
+                request.requiresOnDeviceRecognition = true
+                request.shouldReportPartialResults = true
+                let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+                self.task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+                    let text = result?.bestTranscription.formattedString ?? ""
+                    let final = result?.isFinal == true
+                    Task { @MainActor in
+                        guard let self, self.requestID == token else { return }
+                        self.partial = text
+                        let ns = error as NSError?
+                        let silence = ns?.domain == "kAFAssistantErrorDomain" && ns?.code == 1110
+                        if final || silence {
+                            self.requestID = UUID()
+                            self.timeout?.cancel()
+                            self.task = nil
+                            self.processed += 1
+                            if !text.isEmpty {
+                                self.completed.append(Cue(start: piece.offset, end: piece.offset + duration, text: text))
+                                if self.streaming {
+                                    do { try self.persist(id) } catch { self.finish(error); return }
+                                }
+                            }
+                            self.partial = ""
+                            self.next()
+                        } else if let error { self.finish(error) }
+                    }
+                }
+                request.append(buffer)
+                request.endAudio()
+                self.timeout = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(90)) } catch { return }
+                    guard let self, self.requestID == token else { return }
+                    self.finish(TranscriptionError.timeout)
+                }
+            } catch {
+                if self.requestID == token { self.finish(error) }
             }
         }
     }
 
-    func cancel() { finish(error: nil) }
+    private func persist(_ id: UUID) throws {
+        try store.update(id) {
+            $0.cues = completed
+            $0.text = completed.map(\.text).joined(separator: "\n")
+        }
+    }
 
-    private func finish(error: Error?) {
-        // Ignore callbacks belonging to cancelled/replaced jobs.
+    func cancel() { finish(nil) }
+
+    private func finish(_ error: Error?) {
+        if streaming, let id = activeID, let item = store.item(id), item.recordingStatus == .ready, store.hasAsset(item) {
+            do { try store.repository.removeSegments(id) } catch { store.report(error) }
+        }
         generation = UUID()
+        requestID = UUID()
+        timeout?.cancel()
+        timeout = nil
         task?.cancel()
         task = nil
         recognizer = nil
-        activeID = nil
+        queue = []
+        completed = []
+        processed = 0
+        preparing = false
+        streaming = false
+        sealed = false
         partial = ""
+        progress = ""
+        activeID = nil
         if let error { store.report(error) }
     }
 }
 
 enum TranscriptionError: LocalizedError {
-    case permission, unavailable, empty
+    case permission, unavailable, empty, timeout
     var errorDescription: String? {
         switch self {
-        case .permission: return "Не предоставлено разрешение на распознавание речи."
-        case .unavailable: return "Для выбранного языка локальное распознавание недоступно. Облачная отправка отключена."
-        case .empty: return "Разбор завершился без распознанного текста. Предыдущая расшифровка сохранена."
+        case .permission: return "Разреши распознавание речи в настройках устройства."
+        case .unavailable: return "Для этого языка локальное распознавание недоступно. Облачная отправка отключена."
+        case .empty: return "Речь не обнаружена. Предыдущий текст сохранён."
+        case .timeout: return "Распознавание не ответило вовремя. Аудио сохранено отдельно."
         }
     }
 }

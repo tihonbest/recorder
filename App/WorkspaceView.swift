@@ -56,12 +56,28 @@ struct WorkspaceView: View {
     @State private var compact: NavigationSplitViewColumn = .content
     @State private var query = ""
     @State private var importing = false
+    @State private var importAudio = false
+    @State private var importingAudio = false
+    @State private var favoritesOnly = false
+    @State private var review = false
+    @State private var cardSource: LibraryItem?
+    @AppStorage("liveSpeech") private var liveSpeech = false
+    @AppStorage("accent") private var accent = "Индиго"
     @State private var settings = false
     @State private var deleting: LibraryItem?
     @State private var renaming: LibraryItem?
     @State private var name = ""
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage("speechLocale") private var speechLocale = "ru-RU"
+
+    private var accentColor: Color {
+        switch accent {
+        case "Синий": return .blue
+        case "Бирюзовый": return .teal
+        case "Фиолетовый": return .purple
+        default: return .indigo
+        }
+    }
 
     var body: some View {
         Group {
@@ -78,7 +94,7 @@ struct WorkspaceView: View {
             }
         }
         .preferredColorScheme(appearance.colorScheme)
-        .tint(.indigo)
+        .tint(accentColor)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.startupError == nil && (audio.busy || audio.playingID != nil) {
                 TransportBar(store: store, audio: audio) { id in
@@ -115,19 +131,35 @@ struct WorkspaceView: View {
             }
             Button("Отмена", role: .cancel) { renaming = nil }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            do { choose(try store.importPDF(result.get()), section: .books) }
-            catch { store.report(error) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: importAudio ? [.audio] : [.pdf]) { result in
+            do {
+                let url = try result.get()
+                if importAudio {
+                    importingAudio = true
+                    Task {
+                        defer { importingAudio = false }
+                        do { choose(try await store.importRecording(url), section: .recordings) }
+                        catch { store.report(error) }
+                    }
+                } else { choose(try store.importPDF(url), section: .books) }
+            } catch { store.report(error) }
         }
+        .sheet(item: $cardSource) { CardEditor(source: $0, store: store) }
+        .sheet(isPresented: $review) { ReviewSession(store: store) }
         .sheet(isPresented: $settings) {
             NavigationStack {
                 Form {
                     SwiftUI.Section("Внешний вид") {
+                        Picker("Акцент", selection: $accent) {
+                            ForEach(["Индиго", "Синий", "Бирюзовый", "Фиолетовый"], id: \.self) { Text($0).tag($0) }
+                        }
                         Picker("Тема", selection: $appearance) {
                             ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                     }
                     SwiftUI.Section("Расшифровка речи") {
+                        Toggle("Во время записи", isOn: $liveSpeech)
+                        Text("Включи для обработки примерно каждые 15 секунд. При выключенном режиме расшифровку можно запустить вручную после записи.").font(.footnote)
                         Picker("Язык", selection: $speechLocale) {
                             Text("Русский").tag("ru-RU")
                             Text("English").tag("en-US")
@@ -137,7 +169,7 @@ struct WorkspaceView: View {
                             .foregroundStyle(.secondary)
                     }
                     SwiftUI.Section("Приложение") {
-                        LabeledContent("Версия", value: "0.1.0 Alpha")
+                        LabeledContent("Версия", value: "0.2.0 Alpha")
                         Text("Локальная библиотека • без аккаунта")
                             .foregroundStyle(.secondary)
                     }
@@ -165,6 +197,8 @@ struct WorkspaceView: View {
                         NavigationLink(value: entry) { Label(entry.title, systemImage: entry.symbol) }
                     }
                 } header: { Text("Библиотека") }
+                Button { review = true } label: { Label("Повторение", systemImage: "rectangle.stack") }
+                    .buttonStyle(.plain)
                 Button { settings = true } label: { Label("Настройки", systemImage: "gearshape") }
                     .buttonStyle(.plain)
             }
@@ -182,6 +216,8 @@ struct WorkspaceView: View {
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
                             Menu {
+                                FavoriteButton(item: item, store: store)
+                                Button("Карточки", systemImage: "rectangle.stack.badge.plus") { cardSource = item }
                                 Button("Переименовать", systemImage: "pencil") { beginRename(item) }
                                 if let url = store.url(for: item), store.hasAsset(item), item.kind != .canvas,
                                    item.recordingStatus != .capturing {
@@ -191,7 +227,7 @@ struct WorkspaceView: View {
                                     ShareLink(item: item.text) { Label("Поделиться текстом", systemImage: "doc.on.doc") }
                                 }
                                 Button("Удалить", systemImage: "trash", role: .destructive) { deleting = item }
-                                    .disabled(item.recordingStatus == .capturing || transcription.activeID == item.id)
+                                    .disabled(item.recordingStatus == .capturing || transcription.activeID == item.id || audio.captureID == item.id)
                             } label: { Image(systemName: "ellipsis.circle") }
                             .accessibilityLabel("Действия с материалом")
                         }
@@ -206,6 +242,7 @@ struct WorkspaceView: View {
     private var filtered: [LibraryItem] {
         store.materials
             .filter { (section ?? .recordings).includes($0.kind) }
+            .filter { !favoritesOnly || $0.favorite == true }
             .filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.text.localizedCaseInsensitiveContains(query) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -217,9 +254,10 @@ struct WorkspaceView: View {
                     MaterialRow(item: item)
                 }
                 .contextMenu {
+                    FavoriteButton(item: item, store: store)
                     Button("Переименовать", systemImage: "pencil") { beginRename(item) }
                     Button("Удалить", systemImage: "trash", role: .destructive) { deleting = item }
-                        .disabled(item.recordingStatus == .capturing || transcription.activeID == item.id)
+                        .disabled(item.recordingStatus == .capturing || transcription.activeID == item.id || audio.captureID == item.id)
                 }
             }
         }
@@ -236,12 +274,25 @@ struct WorkspaceView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Поиск")
         .navigationTitle((section ?? .recordings).title)
         .toolbar {
+            ToolbarItem(placement: .secondaryAction) {
+                Menu {
+                    Toggle("Только избранное", isOn: $favoritesOnly)
+                    if section == .recordings {
+                        Button("Импорт аудио", systemImage: "square.and.arrow.down") {
+                            importAudio = true
+                            importing = true
+                        }.disabled(importingAudio || audio.busy)
+                    }
+                    Button("Повторение", systemImage: "rectangle.stack") { review = true }
+                    Button("Настройки", systemImage: "gearshape") { settings = true }
+                } label: { Label("Библиотека", systemImage: "ellipsis.circle") }
+            }
             ToolbarItem(placement: .primaryAction) {
                 switch section ?? .recordings {
                 case .recordings:
                     Button {
                         Task {
-                            if let id = await audio.start(), let item = store.item(id) { choose(item, section: .recordings) }
+                            if let id = await audio.start(speech: transcription, live: liveSpeech, locale: speechLocale), let item = store.item(id) { choose(item, section: .recordings) }
                         }
                     } label: { Label("Новая запись", systemImage: "record.circle") }
                         .disabled(audio.busy || transcription.activeID != nil)
@@ -251,7 +302,7 @@ struct WorkspaceView: View {
                         Button("Рукописный лист", systemImage: "pencil.tip") { newNote(.canvas) }
                     } label: { Label("Создать", systemImage: "plus") }
                 case .books:
-                    Button { importing = true } label: { Label("Импорт PDF", systemImage: "plus") }
+                    Button { importAudio = false; importing = true } label: { Label("Импорт PDF", systemImage: "plus") }
                 }
             }
         }
@@ -263,6 +314,7 @@ struct WorkspaceView: View {
     }
 
     private func choose(_ item: LibraryItem, section: Section) {
+        favoritesOnly = false
         self.section = section
         query = ""
         selectedID = item.id
@@ -272,7 +324,7 @@ struct WorkspaceView: View {
     private func beginRename(_ item: LibraryItem) { name = item.title; renaming = item }
 
     private func delete(_ item: LibraryItem) {
-        guard item.recordingStatus != .capturing, transcription.activeID != item.id else { return }
+        guard item.recordingStatus != .capturing, audio.captureID != item.id, transcription.activeID != item.id else { return }
         if audio.playingID == item.id { audio.stopPlayback() }
         do {
             try store.remove(item.id)
@@ -288,11 +340,14 @@ struct MaterialRow: View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Color.indigo)
+                .foregroundStyle(.tint)
                 .frame(width: 44, height: 44)
-                .background(.indigo.opacity(0.1), in: RoundedRectangle(cornerRadius: 13))
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 13))
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.title).font(.headline).lineLimit(2)
+                HStack {
+                    Text(item.title).font(.headline).lineLimit(2)
+                    if item.favorite == true { Image(systemName: "star.fill").foregroundStyle(.orange).font(.caption) }
+                }
                 HStack(spacing: 6) {
                     Text(item.updatedAt, style: .date)
                     if item.kind == .recording {

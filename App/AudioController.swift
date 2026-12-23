@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import Combine
 import Foundation
 import RecorderCore
@@ -16,7 +17,10 @@ final class AudioController: NSObject, ObservableObject {
     @Published private(set) var isPlaying = false
 
     private let store: WorkspaceStore
-    private var recorder: AVAudioRecorder?
+    @Published private(set) var waveform: [Double] = []
+    private var recorder: SegmentCapture?
+    private weak var speech: TranscriptionController?
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private var player: AVAudioPlayer?
     private var timer: AnyCancellable?
     private var interruption: AnyCancellable?
@@ -33,8 +37,8 @@ final class AudioController: NSObject, ObservableObject {
 
     var busy: Bool { captureState != .idle }
 
-    func start() async -> UUID? {
-        guard captureState == .idle else { return nil }
+    func start(speech: TranscriptionController, live: Bool, locale: String) async -> UUID? {
+        guard captureState == .idle, speech.activeID == nil else { return nil }
         stopPlayback()
         captureState = .requesting
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -48,24 +52,36 @@ final class AudioController: NSObject, ObservableObject {
             let title = "Запись " + Date().formatted(date: .abbreviated, time: .shortened)
             let item = try store.create(kind: .recording, title: title)
             pending = item
-            guard let url = store.url(for: item) else { throw AudioError.file }
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
             try session.setActive(true)
-            let settings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 44_100,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-            ]
-            let recording = try AVAudioRecorder(url: url, settings: settings)
-            recording.isMeteringEnabled = true
-            guard recording.prepareToRecord(), recording.record() else { throw AudioError.start }
-            recorder = recording
-            captureID = item.id
+            let id = item.id
+            self.speech = speech
+            let capture = SegmentCapture(folder: store.repository.partsDirectory(id), live: live) { [weak self] time, value in
+                Task { @MainActor in
+                    guard let self, self.captureID == id else { return }
+                    self.elapsed = time
+                    self.level = value
+                    self.waveform = Array((self.waveform + [value]).suffix(64))
+                }
+            } part: { [weak speech] url, offset in
+                guard live else { return }
+                DispatchQueue.main.async { speech?.appendLive(id, url: url, offset: offset) }
+            } error: { [weak self] error in
+                Task { @MainActor in
+                    guard let self, self.captureID == id else { return }
+                    self.store.report(error)
+                    self.stop(interrupted: true)
+                }
+            }
+            try capture.start()
+            recorder = capture
+            captureID = id
             elapsed = 0
             level = 0
+            waveform = []
             captureState = .recording
+            if live { speech.beginLive(id, locale: locale) }
             return item.id
         } catch {
             if let pending {
@@ -82,7 +98,6 @@ final class AudioController: NSObject, ObservableObject {
 
     func pause() {
         guard captureState == .recording, let recorder else { return }
-        elapsed = max(elapsed, recorder.currentTime)
         recorder.pause()
         level = 0
         captureState = .paused
@@ -92,7 +107,7 @@ final class AudioController: NSObject, ObservableObject {
         guard captureState == .paused, let recorder else { return }
         do {
             try AVAudioSession.sharedInstance().setActive(true)
-            guard recorder.record() else { throw AudioError.start }
+            try recorder.resume()
             captureState = .recording
         } catch {
             store.report(error)
@@ -100,26 +115,67 @@ final class AudioController: NSObject, ObservableObject {
     }
 
     func stop(interrupted: Bool = false) {
-        guard let recorder, let id = captureID else { return }
-        elapsed = max(elapsed, recorder.currentTime)
+        guard let recorder, let id = captureID, captureState != .finalizing else { return }
         captureState = .finalizing
-        recorder.stop()
-        // Read the finalized container duration, not only a timer.
-        let measured = (try? AVAudioPlayer(contentsOf: recorder.url))?.duration
-        let duration = measured ?? elapsed
-        self.recorder = nil
-        captureID = nil
-        level = 0
-        deactivate()
-        captureState = .idle
-        do { try store.finishRecording(id, duration: duration, interrupted: interrupted || measured == nil) }
-        catch { store.report(error) }
+        beginBackgroundSave()
+        Task {
+            let failed = await recorder.finish()
+            self.recorder = nil
+            self.speech?.endLive(id)
+            self.deactivate()
+            await self.assemble(id, interrupted: interrupted || failed)
+        }
+    }
+
+    private func beginBackgroundSave() {
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Finish audio") { [weak self] in
+            Task { @MainActor in self?.endBackgroundSave() }
+        }
+    }
+
+    private func endBackgroundSave() {
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+    }
+
+    private func assemble(_ id: UUID, interrupted: Bool) async {
+        defer {
+            captureID = nil
+            captureState = .idle
+            level = 0
+            endBackgroundSave()
+        }
+        do {
+            guard let item = store.item(id), let target = store.url(for: item) else { throw AudioError.file }
+            let parts = try store.repository.segments(id)
+            let duration = try await Task.detached(priority: .userInitiated) {
+                try AudioAssembler.merge(parts, into: target)
+            }.value
+            try store.finishRecording(id, duration: duration, interrupted: interrupted)
+            if speech?.activeID != id { try store.repository.removeSegments(id) }
+        } catch {
+            if store.item(id)?.recordingStatus == .capturing {
+                try? store.finishRecording(id, duration: elapsed, interrupted: true)
+            }
+            store.report(error)
+        }
     }
 
     func retryFinalize(_ item: LibraryItem) {
-        guard !busy, item.recordingStatus == .capturing else { return }
-        let duration = store.url(for: item).flatMap { try? AVAudioPlayer(contentsOf: $0).duration } ?? 0
-        do { try store.finishRecording(item.id, duration: duration, interrupted: true) }
+        guard !busy, speech?.activeID != item.id else { return }
+        stopPlayback()
+        captureState = .finalizing
+        captureID = item.id
+        elapsed = item.duration
+        beginBackgroundSave()
+        Task { await assemble(item.id, interrupted: true) }
+    }
+
+    func marker() {
+        guard let id = captureID, captureState == .recording || captureState == .paused else { return }
+        do { try store.update(id) { $0.markers = ($0.markers ?? []) + [elapsed] } }
         catch { store.report(error) }
     }
 
@@ -132,7 +188,7 @@ final class AudioController: NSObject, ObservableObject {
                     try activatePlayback()
                     guard player.play() else { throw AudioError.playback }
                     isPlaying = true
-                } catch { stopPlayback(); store.report(error) }
+                } catch { stopPlayback(); deactivate(); store.report(error) }
             }
             return
         }
@@ -147,7 +203,7 @@ final class AudioController: NSObject, ObservableObject {
             playbackDuration = newPlayer.duration
             playbackTime = 0
             isPlaying = true
-        } catch { stopPlayback(); store.report(error) }
+        } catch { stopPlayback(); deactivate(); store.report(error) }
     }
 
     func seek(_ value: TimeInterval) {
@@ -178,12 +234,6 @@ final class AudioController: NSObject, ObservableObject {
     }
 
     private func tick() {
-        if let recorder, captureState == .recording {
-            guard recorder.isRecording else { stop(interrupted: true); return }
-            recorder.updateMeters()
-            elapsed = max(elapsed, recorder.currentTime)
-            level = min(1, max(0, (Double(recorder.averagePower(forChannel: 0)) + 60) / 60))
-        }
         if let player, isPlaying {
             if player.isPlaying { playbackTime = player.currentTime }
             else { stopPlayback() }
@@ -199,13 +249,15 @@ final class AudioController: NSObject, ObservableObject {
 }
 
 enum AudioError: LocalizedError {
-    case permission, file, start, playback, busy
+    case permission, file, start, playback, busy, overload, route
     var errorDescription: String? {
         switch self {
         case .permission: return "Разреши доступ к микрофону в настройках iOS."
         case .file: return "Аудиофайл недоступен."
         case .start: return "Не удалось начать запись."
         case .playback: return "Не удалось воспроизвести запись."
+        case .overload: return "Устройство не успевает сохранять звук. Запись остановлена."
+        case .route: return "Формат звука изменился. Исходные фрагменты сохранены."
         case .busy: return "Сначала заверши текущую запись."
         }
     }

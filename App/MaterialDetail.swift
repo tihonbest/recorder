@@ -53,7 +53,8 @@ private struct RecordingDetail: View {
                         .accessibilityLabel("Длительность")
                 }
                 if audio.captureID == item.id {
-                    Label(audio.captureState == .paused ? "Запись на паузе" : "Идёт запись", systemImage: "mic.fill")
+                    Waveform(values: audio.waveform)
+                    Label(audio.captureState == .finalizing ? "Сохранение" : (audio.captureState == .paused ? "Запись на паузе" : "Идёт запись"), systemImage: "mic.fill")
                         .foregroundStyle(.red)
                 } else if item.recordingStatus == .capturing {
                     Label("Не удалось завершить сохранение. Файл оставлен на устройстве.", systemImage: "exclamationmark.triangle")
@@ -73,8 +74,26 @@ private struct RecordingDetail: View {
                         .controlSize(.large)
                         .disabled(audio.busy)
                     } else {
+                        if let parts = try? store.repository.segments(item.id), !parts.isEmpty {
+                            Button("Собрать из фрагментов") { audio.retryFinalize(item) }.disabled(audio.busy)
+                            ForEach(parts, id: \.self) { part in
+                                ShareLink(item: part) { Label(part.lastPathComponent, systemImage: "square.and.arrow.up") }
+                            }
+                        }
                         Label("Аудиофайл недоступен", systemImage: "waveform.slash")
                             .foregroundStyle(.secondary)
+                    }
+                }
+                if let markers = item.markers, !markers.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(markers.indices, id: \.self) { index in
+                                Button(formattedTime(markers[index]), systemImage: "bookmark.fill") {
+                                    if audio.playingID != item.id { audio.togglePlayback(item) }
+                                    if audio.playingID == item.id { audio.seek(markers[index]) }
+                                }.buttonStyle(.bordered).disabled(audio.busy)
+                            }
+                        }
                     }
                 }
                 Divider()
@@ -91,18 +110,15 @@ private struct RecordingDetail: View {
                     }
                 }
                 if transcription.activeID == item.id {
-                    HStack { ProgressView(); Text("Распознавание на устройстве").font(.subheadline) }
+                    HStack { ProgressView(); Text(transcription.progress).font(.subheadline) }
                     if !transcription.partial.isEmpty {
                         Text(transcription.partial).foregroundStyle(.secondary).textSelection(.enabled)
                     }
                 }
                 if !item.text.isEmpty {
-                    Text(item.text)
-                        .font(.body)
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
+                    TranscriptView(item: item, audio: audio)
                 } else if transcription.activeID != item.id {
-                    Text("После завершения записи можно распознать речь локально. Длинные записи пока могут превышать ограничения Apple Speech.")
+                    Text("Распознавание проходит на устройстве. Длинные записи обрабатываются по частям.")
                         .foregroundStyle(.secondary)
                 }
             }

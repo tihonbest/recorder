@@ -17,6 +17,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - name: Parse application Swift files
+        run: swiftc -frontend -parse App/*.swift
   build:
     runs-on: macos-latest
     timeout-minutes: 30

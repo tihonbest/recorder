@@ -19,6 +19,8 @@ struct TransportBar: View {
                     }
                     Spacer()
                     if audio.captureState == .recording || audio.captureState == .paused {
+                        Button { audio.marker() } label: { Image(systemName: "bookmark") }
+                            .accessibilityLabel("Отметить время")
                         Button {
                             if audio.captureState == .recording { audio.pause() } else { audio.resume() }
                         } label: {
