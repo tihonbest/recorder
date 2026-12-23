@@ -56,8 +56,9 @@ final class WorkspaceStore: ObservableObject {
         materials = next
     }
 
-    func create(kind: MaterialKind, title: String) throws -> LibraryItem {
-        let item = LibraryItem(kind: kind, title: title)
+    func create(kind: MaterialKind, title: String, text: String = "") throws -> LibraryItem {
+        var item = LibraryItem(kind: kind, title: title)
+        item.text = text
         try commit([item] + materials)
         return item
     }

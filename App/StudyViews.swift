@@ -197,3 +197,34 @@ struct ReviewSession: View {
         } catch { errorText = error.localizedDescription }
     }
 }
+
+struct TodayView: View {
+    @ObservedObject var store: WorkspaceStore
+    @Binding var review: Bool
+    let open: (LibraryItem) -> Void
+    private var due: Int { store.materials.flatMap { $0.cards ?? [] }.filter { $0.due <= Date() }.count }
+    private var recent: [LibraryItem] { Array(store.materials.sorted { $0.updatedAt > $1.updatedAt }.prefix(5)) }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text("Мой день").font(.system(.largeTitle, design: .serif, weight: .bold))
+                if due > 0 {
+                    Button { review = true } label: {
+                        Label("К повторению — \(due)", systemImage: "rectangle.stack")
+                    }.buttonStyle(.borderedProminent)
+                }
+                if recent.isEmpty {
+                    Text("Начни запись или создай конспект в библиотеке. Здесь появятся последние материалы.").foregroundStyle(.secondary)
+                } else {
+                    Text("Недавние").font(.headline)
+                    ForEach(recent) { item in
+                        Button { open(item) } label: { MaterialRow(item: item) }.buttonStyle(.plain)
+                        Divider()
+                    }
+                }
+            }.padding(30).frame(maxWidth: 640, alignment: .leading)
+        }
+    }
+}

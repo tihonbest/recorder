@@ -60,11 +60,13 @@ struct WorkspaceView: View {
     @State private var importingAudio = false
     @State private var favoritesOnly = false
     @State private var review = false
+    @State private var browser = false
     @State private var assistantSource: LibraryItem?
     @State private var cardSource: LibraryItem?
     @AppStorage("liveSpeech") private var liveSpeech = false
     @AppStorage("accent") private var accent = "Индиго"
     @State private var settings = false
+    @State private var transferBusy = false
     @State private var deleting: LibraryItem?
     @State private var renaming: LibraryItem?
     @State private var name = ""
@@ -147,6 +149,7 @@ struct WorkspaceView: View {
         }
         .sheet(item: $assistantSource) { AssistantView(source: $0, store: store) }
         .sheet(item: $cardSource) { CardEditor(source: $0, store: store) }
+        .fullScreenCover(isPresented: $browser) { StudyBrowser(store: store) }
         .sheet(isPresented: $review) { ReviewSession(store: store) }
         .sheet(isPresented: $settings) {
             NavigationStack {
@@ -171,6 +174,7 @@ struct WorkspaceView: View {
                             .foregroundStyle(.secondary)
                     }
                     ModelSettings().disabled(audio.busy || transcription.activeID != nil)
+                    TransferSettings(store: store, busy: $transferBusy).disabled(audio.busy || transcription.activeID != nil || importingAudio)
                     SwiftUI.Section("Приложение") {
                         LabeledContent("Версия", value: "0.2.0 Alpha")
                         Text("Локальная библиотека • без аккаунта")
@@ -178,7 +182,8 @@ struct WorkspaceView: View {
                     }
                 }
                 .navigationTitle("Настройки")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { settings = false } } }
+                .interactiveDismissDisabled(transferBusy)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { settings = false }.disabled(transferBusy) } }
             }
         }
         .onChange(of: section) { _, next in
@@ -200,6 +205,7 @@ struct WorkspaceView: View {
                         NavigationLink(value: entry) { Label(entry.title, systemImage: entry.symbol) }
                     }
                 } header: { Text("Библиотека") }
+                Button { browser = true } label: { Label("Браузер", systemImage: "globe") }.buttonStyle(.plain)
                 Button { review = true } label: { Label("Повторение", systemImage: "rectangle.stack") }
                     .buttonStyle(.plain)
                 Button { settings = true } label: { Label("Настройки", systemImage: "gearshape") }
@@ -238,7 +244,10 @@ struct WorkspaceView: View {
                         }
                     }
             } else {
-                ContentUnavailableView("Выбери материал", systemImage: "rectangle.on.rectangle", description: Text("Открой запись, конспект или книгу из библиотеки."))
+                TodayView(store: store, review: $review) { item in
+                    let destination = Section.allCases.first { $0.includes(item.kind) } ?? .recordings
+                    choose(item, section: destination)
+                }
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -288,6 +297,7 @@ struct WorkspaceView: View {
                             importing = true
                         }.disabled(importingAudio || audio.busy)
                     }
+                    Button("Браузер", systemImage: "globe") { browser = true }
                     Button("Повторение", systemImage: "rectangle.stack") { review = true }
                     Button("Настройки", systemImage: "gearshape") { settings = true }
                 } label: { Label("Библиотека", systemImage: "ellipsis.circle") }

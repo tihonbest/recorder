@@ -7,8 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: recorder-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: recorder-v2-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   core:
     runs-on: ubuntu-latest
